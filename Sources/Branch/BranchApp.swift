@@ -19,7 +19,7 @@ enum BranchApplication {
 final class BranchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let store = ExplorerStore()
     private var window: NSWindow?
-    private var deleteKeyMonitor: Any?
+    private var fileKeyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installIcon()
@@ -47,7 +47,7 @@ final class BranchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         self.window = window
-        installDeleteKeyHandler()
+        installFileKeyHandler()
 
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
@@ -123,6 +123,7 @@ final class BranchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         menu.addItem(item("as List", #selector(showList), key: "1"))
         menu.addItem(item("as Icons", #selector(showIcons), key: "2"))
         menu.addItem(.separator())
+        menu.addItem(item("Show Tab Bar", #selector(toggleTabBar)))
         let inspector = item("Toggle Inspector", #selector(toggleInspector), key: "i")
         inspector.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(inspector)
@@ -208,6 +209,7 @@ final class BranchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     @objc private func selectAll() { store.setSelection(Set(store.displayedItems.map(\.url))) }
     @objc private func showList() { store.setViewMode(.list) }
     @objc private func showIcons() { store.setViewMode(.icons) }
+    @objc private func toggleTabBar() { store.toggleTabBar() }
     @objc private func toggleInspector() { store.showsInspector.toggle() }
     @objc private func toggleHidden() { store.toggleHiddenFiles() }
     @objc private func reload() { store.reload(refreshingFolderTree: true) }
@@ -219,6 +221,9 @@ final class BranchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     @objc private func zoomWindow() { window?.performZoom(nil) }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleTabBar) {
+            menuItem.title = store.showsTabBar ? "Hide Tab Bar" : "Show Tab Bar"
+        }
         if menuItem.action == #selector(confirmTrash) {
             return !store.selectedTab.selectedURLs.isEmpty && !isEditingText && !isPresentingDialog
         }
@@ -234,13 +239,23 @@ final class BranchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             store.showsRenamePrompt || store.showsNewFolderPrompt || store.showsDeleteConfirmation || store.showsToolSettings
     }
 
-    private func installDeleteKeyHandler() {
-        deleteKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+    private func installFileKeyHandler() {
+        fileKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let handled = MainActor.assumeIsolated {
                 guard let self, let window = self.window, event.window === window else { return false }
+                let isEditingText = self.isEditingText
+                let isPresentingDialog = self.isPresentingDialog
+                if !isEditingText, !isPresentingDialog,
+                   event.modifierFlags.intersection([.command, .option, .control, .shift]) == .shift {
+                    switch event.specialKey {
+                    case .upArrow: return self.store.extendSelection(by: -1)
+                    case .downArrow: return self.store.extendSelection(by: 1)
+                    default: break
+                    }
+                }
                 guard FileKeyboardShortcut.shouldTrash(
                     keyCode: event.keyCode, modifiers: event.modifierFlags,
-                    isEditingText: self.isEditingText, isPresentingDialog: self.isPresentingDialog,
+                    isEditingText: isEditingText, isPresentingDialog: isPresentingDialog,
                     hasSelection: !self.store.selectedTab.selectedURLs.isEmpty
                 ) else { return false }
                 self.store.requestTrash()

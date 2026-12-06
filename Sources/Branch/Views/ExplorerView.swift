@@ -5,8 +5,10 @@ struct ExplorerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TabStrip(store: store)
-            Divider()
+            if store.showsTabBar {
+                TabStrip(store: store)
+                Divider()
+            }
             NavigationSplitView {
                 SidebarView(store: store)
                     .navigationSplitViewColumnWidth(min: 190, ideal: 245, max: 360)

@@ -10,14 +10,19 @@ struct FileListView: View {
                 VStack(spacing: 0) {
                     ListHeader(store: store)
                     Divider()
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(store.displayedItems) { item in
-                                FileListRow(item: item, store: store)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(store.displayedItems) { item in
+                                    FileListRow(item: item, store: store)
+                                }
                             }
+                            .padding(.vertical, 3)
+                            .frame(maxWidth: .infinity)
                         }
-                        .padding(.vertical, 3)
-                        .frame(maxWidth: .infinity)
+                        .onChange(of: store.selectedTab.selectionEndURL) { _, url in
+                            if let url { proxy.scrollTo(url) }
+                        }
                     }
                     .background {
                         Color.clear.contentShape(Rectangle())
@@ -156,13 +161,18 @@ struct FileGridView: View {
     private let columns = [GridItem(.adaptive(minimum: 105, maximum: 150), spacing: 12)]
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(store.displayedItems) { item in
-                    FileGridCell(item: item, store: store)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(store.displayedItems) { item in
+                        FileGridCell(item: item, store: store)
+                    }
                 }
+                .padding(14)
             }
-            .padding(14)
+            .onChange(of: store.selectedTab.selectionEndURL) { _, url in
+                if let url { proxy.scrollTo(url) }
+            }
         }
         .background {
             Color.clear.contentShape(Rectangle())

@@ -11,6 +11,7 @@ final class ExplorerStore {
     var items: [FileItem] = []
     var expandedFolders: Set<URL> = []
     var showHiddenFiles = false
+    private(set) var showsTabBar: Bool
     var showsInspector = true
     var isLoading = false
     var errorMessage: String?
@@ -39,6 +40,7 @@ final class ExplorerStore {
     private var loadGeneration = 0
     private let favoritesDefaultsKey = "Branch.favoriteFolderPaths"
     private let hiddenFilesDefaultsKey = "Branch.showHiddenFiles"
+    private let tabBarDefaultsKey = "Branch.showsTabBar"
     private let directoryToolsDefaultsKey = "Branch.enabledDirectoryTools"
     private let customDirectoryToolsDefaultsKey = "Branch.customDirectoryTools"
     private let mergeToolDefaultsKey = "Branch.preferredMergeTool"
@@ -55,6 +57,7 @@ final class ExplorerStore {
     init(startingAt url: URL = FileManager.default.homeDirectoryForCurrentUser, defaults: UserDefaults = .standard) {
         self.defaults = defaults
         showHiddenFiles = defaults.object(forKey: hiddenFilesDefaultsKey) as? Bool ?? false
+        showsTabBar = defaults.bool(forKey: tabBarDefaultsKey)
         if let savedColumns = defaults.stringArray(forKey: columnsDefaultsKey) {
             let columns = [.name] + savedColumns.compactMap(FileSort.init(rawValue:)).filter { $0 != .name }
             var seen = Set<FileSort>()
@@ -126,10 +129,15 @@ final class ExplorerStore {
     var canPaste: Bool { !clipboardURLs.isEmpty }
 
     var displayedItems: [FileItem] {
-        let query = selectedTab.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = query.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(query) }
         let tab = selectedTab
-        return filtered.sorted { tab.sort.precedes($0, $1, ascending: tab.sortAscending) }
+        let query = tab.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        let sort = tab.sort
+        let ascending = tab.sortAscending
+        let foldersFirst = tab.sortsFoldersFirst
+        return filtered.sorted {
+            sort.precedes($0, $1, ascending: ascending, foldersFirst: foldersFirst)
+        }
     }
 
     func tabBinding(_ id: UUID) -> BindingProxy<ExplorerTab>? {
@@ -175,8 +183,7 @@ final class ExplorerStore {
             tab.history.append(destination)
             tab.historyIndex = tab.history.count - 1
         }
-        tab.selectedURLs = []
-        tab.selectionAnchorURL = nil
+        tab.clearSelection()
         tab.searchText = ""
         selectedTab = tab
         syncTree(to: destination)
@@ -187,8 +194,7 @@ final class ExplorerStore {
         var tab = selectedTab
         guard tab.canGoBack else { return }
         tab.historyIndex -= 1
-        tab.selectedURLs = []
-        tab.selectionAnchorURL = nil
+        tab.clearSelection()
         selectedTab = tab
         syncTree(to: currentURL)
         reload()
@@ -198,8 +204,7 @@ final class ExplorerStore {
         var tab = selectedTab
         guard tab.canGoForward else { return }
         tab.historyIndex += 1
-        tab.selectedURLs = []
-        tab.selectionAnchorURL = nil
+        tab.clearSelection()
         selectedTab = tab
         syncTree(to: currentURL)
         reload()
@@ -284,11 +289,17 @@ final class ExplorerStore {
         reload()
     }
 
+    func toggleTabBar() {
+        showsTabBar.toggle()
+        defaults.set(showsTabBar, forKey: tabBarDefaultsKey)
+    }
+
     func setSelection(_ urls: Set<URL>) {
         var tab = selectedTab
         tab.selectedURLs = urls
         if urls.isEmpty { tab.selectionAnchorURL = nil }
         else if urls.count == 1 { tab.selectionAnchorURL = urls.first }
+        if let end = tab.selectionEndURL, !urls.contains(end) { tab.selectionEndURL = nil }
         selectedTab = tab
     }
 
@@ -303,15 +314,39 @@ final class ExplorerStore {
         )
         tab.selectedURLs = result.selectedURLs
         tab.selectionAnchorURL = result.anchorURL
+        tab.selectionEndURL = modifiers.contains(.shift) ? item.url : nil
         selectedTab = tab
+    }
+
+    func extendSelection(by offset: Int) -> Bool {
+        var tab = selectedTab
+        let selectedURLs = tab.selectedURLs
+        guard !selectedURLs.isEmpty else { return false }
+        let urls = displayedItems.map(\.url)
+        let anchorIndex = tab.selectionAnchorURL.flatMap { url in
+            selectedURLs.contains(url) ? urls.firstIndex(of: url) : nil
+        }
+        guard let anchor = anchorIndex ?? (offset < 0
+            ? urls.firstIndex(where: selectedURLs.contains)
+            : urls.lastIndex(where: selectedURLs.contains))
+        else { return false }
+        let end = tab.selectionEndURL.flatMap { urls.firstIndex(of: $0) } ?? anchor
+        let next = end + offset
+        guard urls.indices.contains(next) else { return true }
+        let result = SelectionResolver.resolve(
+            clickedURL: urls[next], orderedURLs: urls, selectedURLs: selectedURLs,
+            anchorURL: urls[anchor], modifiers: .shift
+        )
+        tab.selectedURLs = result.selectedURLs
+        tab.selectionAnchorURL = result.anchorURL
+        tab.selectionEndURL = urls[next]
+        selectedTab = tab
+        return true
     }
 
     func ensureSelectedForContextMenu(_ item: FileItem) {
         guard !selectedTab.selectedURLs.contains(item.url) else { return }
-        var tab = selectedTab
-        tab.selectedURLs = [item.url]
-        tab.selectionAnchorURL = item.url
-        selectedTab = tab
+        setSelection([item.url])
     }
 
     func setViewMode(_ mode: ExplorerViewMode) {
@@ -329,8 +364,7 @@ final class ExplorerStore {
 
     func setSort(_ sort: FileSort) {
         var tab = selectedTab
-        if tab.sort == sort { tab.sortAscending.toggle() }
-        else { tab.sort = sort; tab.sortAscending = true }
+        tab.setSort(sort)
         selectedTab = tab
         loadImageMetadataIfNeeded()
     }

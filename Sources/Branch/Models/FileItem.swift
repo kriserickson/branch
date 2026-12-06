@@ -156,8 +156,8 @@ enum FileSort: String, CaseIterable, Sendable {
         }
     }
 
-    func precedes(_ lhs: FileItem, _ rhs: FileItem, ascending: Bool) -> Bool {
-        if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
+    func precedes(_ lhs: FileItem, _ rhs: FileItem, ascending: Bool, foldersFirst: Bool = true) -> Bool {
+        if foldersFirst && lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
         func compare<T: Comparable>(_ left: T?, _ right: T?) -> ComparisonResult {
             switch (left, right) {
             case (nil, nil): .orderedSame
@@ -187,14 +187,18 @@ enum FileSort: String, CaseIterable, Sendable {
 }
 
 struct ExplorerTab: Identifiable, Sendable {
+    private static let downloadsPath = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)
+        .first?.standardizedFileURL.path
+
     let id: UUID
     var history: [URL]
     var historyIndex: Int
     var selectedURLs: Set<URL>
     var selectionAnchorURL: URL?
+    var selectionEndURL: URL?
     var viewMode: ExplorerViewMode
-    var sort: FileSort
-    var sortAscending: Bool
+    private var regularSort = (column: FileSort.name, ascending: true)
+    private var downloadsSort = (column: FileSort.dateModified, ascending: false)
     var searchText: String
 
     init(url: URL) {
@@ -204,12 +208,27 @@ struct ExplorerTab: Identifiable, Sendable {
         selectedURLs = []
         selectionAnchorURL = nil
         viewMode = .list
-        sort = .name
-        sortAscending = true
         searchText = ""
     }
 
     var currentURL: URL { history[historyIndex] }
+    private var isDownloads: Bool { currentURL.path == Self.downloadsPath }
+    var sort: FileSort { isDownloads ? downloadsSort.column : regularSort.column }
+    var sortAscending: Bool { isDownloads ? downloadsSort.ascending : regularSort.ascending }
+    var sortsFoldersFirst: Bool { !(isDownloads && sort == .dateModified) }
+
+    mutating func setSort(_ column: FileSort) {
+        let ascending = sort == column ? !sortAscending : true
+        if isDownloads { downloadsSort = (column, ascending) }
+        else { regularSort = (column, ascending) }
+    }
+
+    mutating func clearSelection() {
+        selectedURLs = []
+        selectionAnchorURL = nil
+        selectionEndURL = nil
+    }
+
     var title: String {
         currentURL.path == "/" ? "Macintosh HD" : currentURL.lastPathComponent
     }
